@@ -104,6 +104,23 @@ document.addEventListener('DOMContentLoaded', () => {
       field.addEventListener('blur', () => validateField(field));
     });
 
+    // Messages with a file are emailed (with the attachment) through FormSubmit
+    const sendByEmail = () => {
+      const extra = {
+        _subject: 'New message with attachment - ReCarbon website',
+        _next: window.location.href.split('#')[0] + '#contact'
+      };
+      Object.entries(extra).forEach(([name, value]) => {
+        const input = document.createElement('input');
+        input.type = 'hidden';
+        input.name = name;
+        input.value = value;
+        form.appendChild(input);
+      });
+      form.action = 'https://formsubmit.co/recarbon.comp@gmail.com';
+      form.submit();
+    };
+
     form.addEventListener('submit', async (e) => {
       e.preventDefault();
       setStatus('');
@@ -117,6 +134,13 @@ document.addEventListener('DOMContentLoaded', () => {
         return;
       }
 
+      const fileInput = form.querySelector('#attachment');
+      const file = fileInput?.files[0];
+      if (file && file.size > 10 * 1024 * 1024) {
+        setStatus('The file is larger than 10 MB. Please choose a smaller one.', 'error');
+        return;
+      }
+
       const originalText = submitBtn?.textContent || 'Send Message →';
       if (submitBtn) {
         submitBtn.disabled = true;
@@ -126,7 +150,10 @@ document.addEventListener('DOMContentLoaded', () => {
       try {
         const formData = Object.fromEntries(new FormData(form).entries());
 
-        console.log('Submitting form data:', formData);
+        delete formData.attachment; // Firestore cannot store a file
+        if (file) formData.message += `\n\n[Attached file: ${file.name}]`;
+
+        setStatus('Sending…', '');
 
         let firebaseResult = null;
         if (window.FirebaseService && typeof FirebaseService.saveSubmission === 'function') {
@@ -136,20 +163,22 @@ document.addEventListener('DOMContentLoaded', () => {
           });
 
           firebaseResult = await Promise.race([writePromise, timeoutPromise]);
-          console.log('Saved submission to Firebase, ID:', firebaseResult?.id || '(no id returned)');
+          console.info('Saved submission to Firebase', firebaseResult?.id || '(no id returned)');
         } else {
           throw new Error('Firebase service is not available');
         }
 
+        // Keep a local copy as a backup after Firebase succeeds.
         await RecarbonDB.addSubmission({
           ...formData,
           firebase_id: firebaseResult?.id || null
         });
 
+        if (file) { sendByEmail(); return; }
+
         form.reset();
         fields.forEach(field => setFieldState(field, ''));
-        setStatus('Your request has been sent successfully. Please be patient till we contact you.', 'success');
-        console.log('Form submission completed successfully');
+        setStatus('Thank you! Your message has been sent.', 'success');
         if (submitBtn) submitBtn.textContent = 'Message Sent ✓';
 
         window.setTimeout(() => {
@@ -158,11 +187,11 @@ document.addEventListener('DOMContentLoaded', () => {
             submitBtn.disabled = false;
             submitBtn.textContent = originalText;
           }
-        }, 5000);
+        }, 3000);
       } catch (error) {
-        console.error('Form submission failed:', error);
-        setStatus('Form has been failed to be sent. you can contact us through Email, Phone number.', 'error');
-        console.log('Form submission failed — user notified to contact via Email/Phone');
+        console.error('Submission failed', error);
+        if (file) { sendByEmail(); return; } // the email still carries the message and file
+        setStatus('Something went wrong. Please email us instead.', 'error');
         if (submitBtn) {
           submitBtn.disabled = false;
           submitBtn.textContent = originalText;
